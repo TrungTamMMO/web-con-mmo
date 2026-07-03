@@ -2232,6 +2232,35 @@ button:disabled {
   background: #fff;
 }
 
+.sepay-open-card {
+  display: grid;
+  place-items: center;
+  gap: 10px;
+  min-height: 300px;
+  border: 1px solid rgba(73, 168, 255, 0.24);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 50% 10%, rgba(37, 99, 235, 0.22), transparent 34%),
+    linear-gradient(145deg, rgba(12, 28, 51, 0.9), rgba(4, 12, 24, 0.88));
+  padding: 30px;
+  text-align: center;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.sepay-open-card svg {
+  color: #70f5d4;
+  filter: drop-shadow(0 0 20px rgba(24, 210, 167, 0.35));
+}
+
+.sepay-open-card h3 {
+  margin: 4px 0 0;
+}
+
+.sepay-open-card p {
+  max-width: 520px;
+  margin: 0;
+}
+
 .empty-payment {
   display: grid;
   min-height: 300px;

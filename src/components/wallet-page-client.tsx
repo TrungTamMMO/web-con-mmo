@@ -81,11 +81,32 @@ function sepayAutoSubmitHtml(action: string, fields: Record<string, string>) {
 </html>`;
 }
 
-function postSepayToNewTab(action: string, fields: Record<string, string>) {
+function sepayLoadingHtml() {
+  return `<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <title>Đang tạo QR SePay</title>
+    <style>
+      html,body{height:100%;margin:0;background:#06111f;font-family:Arial,sans-serif;color:#eaf7ff}
+      .wrap{display:grid;min-height:100%;place-items:center;padding:24px;text-align:center}
+      .box{max-width:360px;border:1px solid rgba(73,168,255,.28);border-radius:22px;background:rgba(11,31,55,.78);padding:28px;box-shadow:0 24px 80px rgba(0,0,0,.35)}
+      .loader{width:42px;height:42px;margin:0 auto 18px;border:4px solid rgba(73,168,255,.22);border-top-color:#42d5ff;border-radius:50%;animation:spin 1s linear infinite}
+      p{margin:8px 0 0;color:#9fb3c8}
+      @keyframes spin{to{transform:rotate(360deg)}}
+    </style>
+  </head>
+  <body>
+    <div class="wrap"><div class="box"><div class="loader"></div><strong>Đang tạo QR SePay...</strong><p>Không đóng tab này.</p></div></div>
+  </body>
+</html>`;
+}
+
+function postSepayToNewTab(action: string, fields: Record<string, string>, target = '_blank') {
   const form = document.createElement('form');
   form.method = 'POST';
   form.action = action;
-  form.target = '_blank';
+  form.target = target;
   form.rel = 'noreferrer';
   form.style.display = 'none';
 
@@ -100,6 +121,30 @@ function postSepayToNewTab(action: string, fields: Record<string, string>) {
   document.body.appendChild(form);
   form.submit();
   form.remove();
+}
+
+function openSepayPayment(payment: SePayPayment, openedWindow?: Window | null) {
+  const fields = payment.fields || {};
+
+  if (openedWindow && !openedWindow.closed) {
+    openedWindow.document.open();
+    openedWindow.document.write(sepayAutoSubmitHtml(payment.checkout_url, fields));
+    openedWindow.document.close();
+    try {
+      openedWindow.opener = null;
+    } catch {
+      // Some browsers disallow writing opener after navigation.
+    }
+    return true;
+  }
+
+  if (payment.checkout_redirect_url) {
+    window.open(payment.checkout_redirect_url, '_blank', 'noopener,noreferrer');
+    return true;
+  }
+
+  postSepayToNewTab(payment.checkout_url, fields);
+  return true;
 }
 
 export function WalletPageClient({ user, initialDeposits }: { user: WalletUser; initialDeposits: DepositRow[] }) {
@@ -168,6 +213,12 @@ export function WalletPageClient({ user, initialDeposits }: { user: WalletUser; 
       return;
     }
 
+    const qrWindow = window.open('', '_blank');
+    if (qrWindow) {
+      qrWindow.document.write(sepayLoadingHtml());
+      qrWindow.document.close();
+    }
+
     setLoading(true);
     try {
       const response = await fetch('/api/deposits', {
@@ -181,9 +232,13 @@ export function WalletPageClient({ user, initialDeposits }: { user: WalletUser; 
       }
 
       setPayment(payload.payment);
-      setMessage(payload.message || 'Đã tạo QR thanh toán SePay.');
+      openSepayPayment(payload.payment, qrWindow);
+      setMessage(payload.message || 'Đã tạo QR thanh toán SePay. QR đã được mở ở tab mới, trang này sẽ tự cập nhật khi web chính xác nhận giao dịch.');
       await loadDeposits(true);
     } catch (err) {
+      if (qrWindow && !qrWindow.closed) {
+        qrWindow.close();
+      }
       setError(err instanceof Error ? err.message : 'Không tạo được QR thanh toán');
     } finally {
       setLoading(false);
@@ -258,20 +313,19 @@ export function WalletPageClient({ user, initialDeposits }: { user: WalletUser; 
                   <Copy size={15} />
                 </button>
               </div>
-              {payment.checkout_redirect_url ? (
-                <iframe className="sepay-frame" src={payment.checkout_redirect_url} title="SePay QR thanh toán" />
-              ) : (
-                <iframe className="sepay-frame" srcDoc={sepayAutoSubmitHtml(payment.checkout_url, payment.fields || {})} title="SePay QR thanh toán" />
-              )}
+              <div className="sepay-open-card">
+                <QrCode size={42} />
+                <h3>QR đã mở ở tab mới</h3>
+                <p className="muted">
+                  SePay chặn nhúng QR trực tiếp trong iframe. Hãy thanh toán trong tab QR vừa mở,
+                  còn trang này sẽ tự đối soát với web chính và cộng số dư khi giao dịch thành công.
+                </p>
+              </div>
               <button
                 className="btn secondary"
                 type="button"
                 onClick={() => {
-                  if (payment.checkout_redirect_url) {
-                    window.open(payment.checkout_redirect_url, '_blank', 'noopener,noreferrer');
-                    return;
-                  }
-                  postSepayToNewTab(payment.checkout_url, payment.fields || {});
+                  openSepayPayment(payment);
                 }}
               >
                 <ExternalLink size={16} />
