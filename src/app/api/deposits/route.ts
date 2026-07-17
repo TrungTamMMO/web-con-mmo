@@ -2,8 +2,7 @@ import { db } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { fail, isFormRequest, ok, readBody } from '@/lib/api-response';
 import { buildSePayReferenceContent } from '@/lib/sepay-codes';
-import { syncPendingDepositsFromUpstream } from '@/lib/deposit-processing';
-import { createSourceDepositCheckout } from '@/lib/upstream';
+import { createSePayCheckoutSession } from '@/lib/sepay';
 import { nowIso, toNumber } from '@/lib/utils';
 
 function escapeHtml(value: string) {
@@ -35,7 +34,6 @@ function sepayAutoSubmitPage(action: string, fields: Record<string, string>) {
 export async function GET() {
   try {
     const user = await requireUser();
-    await syncPendingDepositsFromUpstream({ userId: user.id, limit: 10 }).catch(() => null);
     const data = db.prepare('SELECT * FROM deposits WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(user.id);
     return ok({ data });
   } catch (error) {
@@ -64,32 +62,30 @@ export async function POST(req: Request) {
     const depositId = Number(result.lastInsertRowid);
 
     const origin = new URL(req.url).origin;
-    const upstreamCheckout = await createSourceDepositCheckout({
+    const sepayCheckout = await createSePayCheckoutSession({
       amount,
-      externalRef: content,
-      note: `Nap tien hethongsub user=${user.username} deposit=#${depositId}${note ? ` note=${note}` : ''}`,
-      callbackOrigin: origin,
+      customerId: String(user.id),
+      description: `Nap tien hethongsub ${user.username} (UID ${user.id})`,
+      orderId: content,
+      origin,
       successUrl: `${origin}/wallet?payment=success`,
       errorUrl: `${origin}/wallet?payment=error`,
       cancelUrl: `${origin}/wallet?payment=cancel`,
     });
-    const payment = upstreamCheckout?.payment || {};
-    const sourceOrderId = String(upstreamCheckout?.source_order_id || upstreamCheckout?.data?.source_order_id || payment.order_id || '');
-    const sepayOrderId = String(payment.sepay_order_id || '');
 
-    if (!upstreamCheckout?.success || !payment.checkout_url || !payment.fields) {
-      const message = String(upstreamCheckout?.message || 'Web chính không trả về QR SePay hợp lệ');
+    if (!sepayCheckout.success) {
+      const message = String(sepayCheckout.message || 'SePay không trả về QR thanh toán hợp lệ');
       db.prepare('UPDATE deposits SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?')
         .run('failed', message, nowIso(), depositId);
       return fail(message);
     }
 
-    const storedContent = buildSePayReferenceContent([sepayOrderId, sourceOrderId, content]);
+    const storedContent = buildSePayReferenceContent([sepayCheckout.sepayOrderId, content]);
     db.prepare('UPDATE deposits SET content = ?, external_ref = ?, updated_at = ? WHERE id = ?')
       .run(storedContent, content, nowIso(), depositId);
 
     if (isFormRequest(req)) {
-      return sepayAutoSubmitPage(payment.checkout_url, payment.fields);
+      return sepayAutoSubmitPage(sepayCheckout.checkoutUrl, sepayCheckout.fields);
     }
 
     return ok({
@@ -104,12 +100,11 @@ export async function POST(req: Request) {
       },
       payment: {
         order_id: content,
-        source_order_id: sourceOrderId,
-        sepay_order_id: sepayOrderId,
-        checkout_url: payment.checkout_url,
-        checkout_redirect_url: payment.checkout_redirect_url,
-        fields: payment.fields,
-        ipn_url: payment.ipn_url,
+        sepay_order_id: sepayCheckout.sepayOrderId,
+        checkout_url: sepayCheckout.checkoutUrl,
+        checkout_redirect_url: sepayCheckout.redirectUrl,
+        fields: sepayCheckout.fields,
+        ipn_url: sepayCheckout.config.ipnUrl,
       },
     });
   } catch (error) {

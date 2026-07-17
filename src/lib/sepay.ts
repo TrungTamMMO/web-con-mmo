@@ -26,6 +26,9 @@ type BuildSePayCheckoutInput = {
   description: string;
   orderId: string;
   origin?: string;
+  successUrl?: string;
+  errorUrl?: string;
+  cancelUrl?: string;
   paymentMethod?: 'BANK_TRANSFER' | 'CARD';
 };
 
@@ -101,8 +104,10 @@ function callbackBase(origin?: string) {
   const configured =
     process.env.HETHONGSUB_BASE_URL?.trim() ||
     process.env.NEXT_PUBLIC_HETHONGSUB_BASE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
     readEnvFileValue('HETHONGSUB_BASE_URL') ||
-    readEnvFileValue('NEXT_PUBLIC_HETHONGSUB_BASE_URL');
+    readEnvFileValue('NEXT_PUBLIC_HETHONGSUB_BASE_URL') ||
+    readEnvFileValue('NEXT_PUBLIC_SITE_URL');
 
   if (configured) return trimTrailingSlash(normalizeUrl(configured));
   if (origin && isPublicCallbackOrigin(origin)) return trimTrailingSlash(origin);
@@ -155,9 +160,9 @@ export function buildSePayCheckout(input: BuildSePayCheckoutInput) {
     order_description: input.description,
     order_invoice_number: input.orderId,
     customer_id: input.customerId || '',
-    success_url: config.successUrl,
-    error_url: config.errorUrl,
-    cancel_url: config.cancelUrl,
+    success_url: input.successUrl || config.successUrl,
+    error_url: input.errorUrl || config.errorUrl,
+    cancel_url: input.cancelUrl || config.cancelUrl,
   };
 
   if (input.paymentMethod) {
@@ -178,11 +183,33 @@ export async function createSePayCheckoutSession(input: BuildSePayCheckoutInput)
   const checkout = buildSePayCheckout(input);
   if (!checkout.success) return checkout;
 
+  const response = await fetch(checkout.checkoutUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams(checkout.fields),
+    redirect: 'manual',
+    cache: 'no-store',
+  });
+
+  const redirectUrl = response.headers.get('location') || '';
+  if (!redirectUrl) {
+    const bodyPreview = (await response.text().catch(() => '')).slice(0, 500);
+    return {
+      success: false as const,
+      message: `SePay checkout không trả về redirect URL (HTTP ${response.status})${bodyPreview ? `: ${bodyPreview}` : ''}`,
+    };
+  }
+
+  const redirect = new URL(redirectUrl);
+  const sepayOrderId = String(redirect.searchParams.get('order_id') || '').trim();
+
   return {
     success: true as const,
     checkoutUrl: checkout.checkoutUrl,
-    redirectUrl: '',
-    sepayOrderId: '',
+    redirectUrl,
+    sepayOrderId,
     config: checkout.config,
     fields: checkout.fields,
   };

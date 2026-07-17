@@ -2,7 +2,6 @@ import { db, runTx } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { fail, ok, readBody } from '@/lib/api-response';
 import { nowIso } from '@/lib/utils';
-import { topUpSourceBalance } from '@/lib/upstream';
 
 function redirectToDeposits(req: Request) {
   return Response.redirect(new URL('/admin/deposits', req.url), 303);
@@ -38,16 +37,7 @@ export async function POST(req: Request) {
     const now = nowIso();
     if (action === 'approve') {
       const sourceRef = String(deposit.external_ref || '').trim() || `hethongsub-deposit-${deposit.id}`;
-      const sourceTopup = await topUpSourceBalance({
-        amount: Number(deposit.amount || 0),
-        externalRef: sourceRef,
-        note: `Admin hethongsub duyệt nạp #${deposit.id}${adminNote ? ` - ${adminNote}` : ''}`,
-      });
-      const sourceTransactionId = String(sourceTopup?.transaction_id || sourceTopup?.data?.transaction_id || '');
-      const savedAdminNote = [
-        adminNote,
-        sourceTransactionId ? `source_tx=${sourceTransactionId}` : '',
-      ].filter(Boolean).join(' | ');
+      const savedAdminNote = [adminNote, 'manual_admin_approved'].filter(Boolean).join(' | ');
 
       runTx(() => {
         const user = db.prepare('SELECT balance FROM users WHERE id = ? LIMIT 1').get(deposit.user_id) as { balance: number };
@@ -58,12 +48,12 @@ export async function POST(req: Request) {
         db.prepare(`
           INSERT INTO ledger (user_id, type, amount, balance_before, balance_after, ref_type, ref_id, note, created_at)
           VALUES (?, 'deposit', ?, ?, ?, 'deposit', ?, ?, ?)
-        `).run(deposit.user_id, deposit.amount, before, after, id, `Admin duyệt nạp tiền web con, nguồn API đã cộng${sourceTransactionId ? ` #${sourceTransactionId}` : ''}`, now);
+        `).run(deposit.user_id, deposit.amount, before, after, id, 'Admin duyệt nạp tiền web con', now);
       });
       if (req.headers.get('content-type')?.includes('application/x-www-form-urlencoded') || req.headers.get('content-type')?.includes('multipart/form-data')) {
         return redirectToDeposits(req);
       }
-      return ok({ message: 'Đã duyệt nạp tiền', source: sourceTopup });
+      return ok({ message: 'Đã duyệt nạp tiền' });
     }
 
     if (action === 'reject') {

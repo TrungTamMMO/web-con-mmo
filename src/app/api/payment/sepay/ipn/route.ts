@@ -85,9 +85,12 @@ export async function POST(req: NextRequest) {
   }
 
   const amount = toNumber(
-    transaction.transaction_amount ?? payload.transferAmount ?? payload.transfer_amount ?? payload.amount,
+    transaction.transaction_amount ?? order.order_amount ?? payload.transferAmount ?? payload.transfer_amount ?? payload.amount,
     0
   );
+  if (amount <= 0) {
+    return NextResponse.json({ success: true, ip_address: ip, message: 'Ignored missing amount' });
+  }
 
   try {
     const result = await processCandidates(codes, amount);

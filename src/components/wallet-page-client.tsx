@@ -126,6 +126,16 @@ function postSepayToNewTab(action: string, fields: Record<string, string>, targe
 function openSepayPayment(payment: SePayPayment, openedWindow?: Window | null) {
   const fields = payment.fields || {};
 
+  if (openedWindow && !openedWindow.closed && payment.checkout_redirect_url) {
+    openedWindow.location.href = payment.checkout_redirect_url;
+    try {
+      openedWindow.opener = null;
+    } catch {
+      // Some browsers disallow writing opener after navigation.
+    }
+    return true;
+  }
+
   if (openedWindow && !openedWindow.closed) {
     openedWindow.document.open();
     openedWindow.document.write(sepayAutoSubmitHtml(payment.checkout_url, fields));
@@ -233,7 +243,7 @@ export function WalletPageClient({ user, initialDeposits }: { user: WalletUser; 
 
       setPayment(payload.payment);
       openSepayPayment(payload.payment, qrWindow);
-      setMessage(payload.message || 'Đã tạo QR thanh toán SePay. QR đã được mở ở tab mới, trang này sẽ tự cập nhật khi web chính xác nhận giao dịch.');
+      setMessage(payload.message || 'Đã tạo QR thanh toán SePay. QR đã được mở ở tab mới, trang này sẽ tự cập nhật khi SePay xác nhận giao dịch.');
       await loadDeposits(true);
     } catch (err) {
       if (qrWindow && !qrWindow.closed) {
@@ -264,7 +274,7 @@ export function WalletPageClient({ user, initialDeposits }: { user: WalletUser; 
             <Wallet size={22} />
             <div>
               <h2>Tạo QR thanh toán</h2>
-              <p className="muted">Số tiền nạp sẽ cộng vào ví web con của bạn và đồng thời nạp vào tài khoản nguồn API của admin web con.</p>
+              <p className="muted">Số tiền nạp sẽ cộng vào ví web con ngay khi SePay gửi IPN xác nhận thanh toán thành công.</p>
             </div>
           </div>
 
@@ -318,7 +328,7 @@ export function WalletPageClient({ user, initialDeposits }: { user: WalletUser; 
                 <h3>QR đã mở ở tab mới</h3>
                 <p className="muted">
                   SePay chặn nhúng QR trực tiếp trong iframe. Hãy thanh toán trong tab QR vừa mở,
-                  còn trang này sẽ tự đối soát với web chính và cộng số dư khi giao dịch thành công.
+                  còn trang này sẽ tự cập nhật số dư khi IPN thanh toán thành công.
                 </p>
               </div>
               <button
